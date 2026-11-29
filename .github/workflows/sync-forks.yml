@@ -1,0 +1,58 @@
+name: Raidtech Fork Sync
+
+on:
+  schedule:
+    - cron: "0 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    name: Synchronize organization forks
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Sync all forks
+        env:
+          GH_TOKEN: ${{ secrets.FORK_SYNC_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          echo "Fetching Raidtech-Org repositories..."
+
+          repos=$(gh api --paginate \
+            "/orgs/Raidtech-Org/repos?type=all&per_page=100" \
+            --jq '.[] | select(.fork == true) | .full_name')
+
+          if [ -z "$repos" ]; then
+            echo "No forks found."
+            exit 0
+          fi
+
+          while IFS= read -r repo; do
+            [ -z "$repo" ] && continue
+
+            echo "-----------------------------------"
+            echo "Checking $repo"
+
+            parent=$(gh api "repos/$repo" --jq '.parent.full_name')
+            branch=$(gh api "repos/$repo" --jq '.default_branch')
+
+            if [ -z "$parent" ] || [ "$parent" = "null" ]; then
+              echo "No upstream found. Skipping."
+              continue
+            fi
+
+            echo "Upstream: $parent"
+            echo "Branch: $branch"
+
+            gh api \
+              -X POST \
+              "repos/$repo/merge-upstream" \
+              -f branch="$branch" \
+              && echo "Sync successful: $repo" \
+              || echo "Sync skipped or failed: $repo"
+
+          done <<< "$repos"
